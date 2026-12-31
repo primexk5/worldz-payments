@@ -69,7 +69,7 @@ impl AppConfig {
                 .parse()
                 .map_err(|_| ApiError::configuration("APP_HOST must be an IP address"))?,
             port: parse("APP_PORT", 8080u16)?,
-            database_url: required("DATABASE_URL")?,
+            database_url: validate_database_url(&required("DATABASE_URL")?)?,
             auth_recipient: required("AUTH_RECIPIENT")?,
             auth_network_id: match value("AUTH_NETWORK_ID", "testnet").as_str() {
                 "testnet" => NetworkId::Testnet,
@@ -343,6 +343,24 @@ mod cors_tests {
         );
         assert!(parse_cors_origins("").is_empty());
     }
+
+    #[test]
+    fn database_url_must_be_postgresql() {
+        for valid in [
+            "postgres://user:pass@localhost:5432/db",
+            "postgresql://postgres.project@aws-1-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require",
+        ] {
+            assert_eq!(super::validate_database_url(valid).unwrap(), valid);
+        }
+        for invalid in [
+            "",
+            "mysql://user:pass@localhost/db",
+            "postgres://",
+            "not a url",
+        ] {
+            assert!(super::validate_database_url(invalid).is_err(), "{invalid}");
+        }
+    }
 }
 
 fn network_config(
@@ -441,6 +459,17 @@ fn default_fallbacks(network_id: NetworkId) -> &'static str {
             "https://rpc.intea.rs,https://free.rpc.fastnear.com,https://archival-rpc.mainnet.near.org"
         }
     }
+}
+
+fn validate_database_url(value: &str) -> Result<String, ApiError> {
+    let parsed = url::Url::parse(value)
+        .map_err(|_| ApiError::configuration("DATABASE_URL contains an invalid URL"))?;
+    if !matches!(parsed.scheme(), "postgres" | "postgresql") || parsed.host_str().is_none() {
+        return Err(ApiError::configuration(
+            "DATABASE_URL must be a PostgreSQL URL (postgres:// or postgresql://)",
+        ));
+    }
+    Ok(value.to_owned())
 }
 
 fn validate_rpc_url(value: &str, key: &str) -> Result<(), ApiError> {

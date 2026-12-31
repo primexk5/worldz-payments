@@ -42,11 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let config = AppConfig::from_env()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(std::time::Duration::from_secs(5))
-        .connect(&config.database_url)
-        .await?;
+    let pool = connect_database(&config.database_url, 8).await?;
     sqlx::migrate!("./migrations/postgres").run(&pool).await?;
 
     let address = SocketAddr::new(config.host, config.port);
@@ -55,11 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = AppState::new(pool, config);
     // Keep the total at ten connections, reserving eight exclusively for HTTP.
-    let worker_pool = PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(std::time::Duration::from_secs(5))
-        .connect(&state.config.database_url)
-        .await?;
+    let worker_pool = connect_database(&state.config.database_url, 2).await?;
     let mut worker_state = state.clone();
     worker_state.pool = worker_pool;
     let app = Router::new()
@@ -103,6 +95,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     Ok(())
+}
+
+async fn connect_database(
+    url: &str,
+    max_connections: u32,
+) -> Result<sqlx::PgPool, Box<dyn std::error::Error>> {
+    match PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect(url)
+        .await
+    {
+        Ok(pool) => Ok(pool),
+        Err(error) => {
+            let message = error.to_string();
+            let hint = if message.contains("ENOTFOUND") || message.contains("tenant/user") {
+                "; the database pooler could not match the host and username to a project: copy the full Session pooler URL (exact host and postgres.<project-ref> username) from the Supabase Connect dialog, confirm the project is not paused, and update DATABASE_URL in Render"
+            } else {
+                ""
+            };
+            Err(format!("failed to connect to DATABASE_URL: {error}{hint}").into())
+        }
+    }
 }
 
 fn cors_layer(origins: &[String]) -> Result<CorsLayer, axum::http::header::InvalidHeaderValue> {

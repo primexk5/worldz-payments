@@ -67,6 +67,18 @@ Copy values from [`frontend/.env.vercel.example`](../frontend/.env.vercel.exampl
 
 After changing Vercel environment values, redeploy the frontend. If you change its hostname or add a custom domain, update Render's `AUTH_RECIPIENT` to the matching Vercel origin and redeploy the API.
 
+## Troubleshooting: `(ENOTFOUND) tenant/user postgres.<project-ref> not found`
+
+If Render logs this error at startup, Supabase's shared pooler rejected the `DATABASE_URL` before any query ran. The username (`postgres.qodrrtvnwaqawssuoles` in the failing log) already contains a project ref, so the password is rarely the problem. Check, in order:
+
+1. **Copy the exact pooler host from Supabase → Project → Connect → Session pooler.** Do not construct it from the region name: cluster prefixes such as `aws-0-us-east-1` vs `aws-1-us-east-2` are not interchangeable, and the host must belong to the project in the username.
+2. **Use the matching username** `postgres.<project-ref>` (or `<role>.<project-ref>` for a custom role). Plain `postgres` is only for direct or dedicated-pooler connections, not the shared pooler.
+3. **Confirm the Supabase project is not paused.** A paused project returns the same `ENOTFOUND` message. Restore it and wait until it is healthy.
+4. **Rotate/update the password consistently.** If the database password was rotated, update `DATABASE_URL` in Render with the URL-encoded new password and click Redeploy (Render does not restart on environment changes alone).
+5. **Verify the URL outside Render** with `psql "$DATABASE_URL" -c 'select 1'` using the exact value from Render's Environment page; fix it there until that succeeds, then redeploy.
+
+Never change application code to work around this error: the fix is the `DATABASE_URL` value in Render and/or the Supabase project state.
+
 ## 3. Confirm deployment
 
 - The API health check is `https://<api-host>/healthz`; readiness is `/readyz` and requires a successful Supabase connection.
